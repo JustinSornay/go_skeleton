@@ -2,7 +2,7 @@ module github.com/JustinSornay/go_skeleton
 
 go 1.27.0
 
-toolchain go1.27.2
+toolchain go1.27.5
 
 require (
 	github.com/MicahParks/keyfunc/v3 v3.8.2
