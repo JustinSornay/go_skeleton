@@ -14,7 +14,7 @@ projet.
 |---|---|---|
 | [`auth/`](auth/auth.go) | Vérification des bearer tokens (JWT/JWKS, mode dev) | `Verifier`, `NewJWTVerifier`, `DevVerifier`, `Principal`, `WithPrincipal`, `FromContext`, `BearerToken` |
 | [`cache/`](cache/cache.go) | Cache clé/valeur Redis ou mémoire, lecture cache-aside | `Store`, `OpenRedis`, `NewMemory`, `NewLoader`, `GetJSON`, `SetJSON`, `ErrMiss` |
-| [`database/`](database/database.go) | Pool pgx, transactions portées par le contexte, migrations, erreurs PostgreSQL | `Open`, `DB.Q`, `DB.WithinTx`, `NewMigrator`, `IsNoRows`, `UniqueViolation` |
+| [`database/`](database/database.go) | Pool pgx, transactions portées par le contexte, migrations par module (un schéma et une table de versions par module), erreurs PostgreSQL | `Open`, `DB.Q`, `DB.WithinTx`, `MigrationSet`, `NewMigrator`, `IsNoRows`, `UniqueViolation` |
 | [`database/dbtest/`](database/dbtest/dbtest.go) | Kit de test : une base PostgreSQL isolée par test | `Main`, `New`, `URL` |
 | [`health/`](health/health.go) | Sondes `/livez` et `/readyz`, état de drain | `New`, `Checker.Add`, `Checker.SetDraining` |
 | [`metrics/`](metrics/metrics.go) | Prometheus : registre et middleware HTTP | `NewRegistry`, `NewHTTP`, `HTTP.Middleware` |
@@ -22,27 +22,29 @@ projet.
 
 ## Ce qui n'y va pas
 
-- Le SQL d'une entité → [`repository/`](../repository/), qui s'appuie sur `infrastructure/database`.
-- Une entité, une règle ou une erreur métier → [`model/`](../model/), [`service/`](../service/).
+- Le SQL d'une entité → le `repository/` de son module ([`modules/`](../modules/README.md)), qui
+  s'appuie sur `infrastructure/database`.
+- Une entité, une règle ou une erreur métier → le `model/` ou le `service/` de son module.
+- Les fichiers de migration → le `migrations/` de chaque module ; `database` ne fait que les appliquer.
 - Un helper sans connexion ni état → [`utils/`](../utils/). Un middleware générique →
   [`middleware/`](../middleware/) (celui de `metrics` reste à côté des métriques qu'il alimente).
 
 ## Dépendances
 
-Les autres paquets d'`infrastructure/`, `utils/*` et les paquets du module hors `internal/`
-(`migrations`). Jamais `model`, `service`, `repository`, `dto`, `controller`, `middleware`, `app`, ni
-`config`. Seuls des tests et des kits de test importent `dbtest`. Vérifié par `internal/archtest`.
+Les autres paquets d'`infrastructure/` et `utils/*`. Jamais un module, `kernel`, `middleware`, `app`,
+ni `config` : les migrations des modules lui sont passées en paramètre (`NewMigrator(db, sets...)`,
+`dbtest.Main(m, sets...)`). Seuls des tests et des kits de test importent `dbtest`. Vérifié par `internal/archtest`.
 
 Conséquences :
 
 - l'infrastructure ne lit pas la configuration : elle reçoit une struct `Options` (`database.Options`,
   `server.Options`) que [`app/`](../app/) remplit à partir de `config.Config` ;
-- pour qu'un service utilise un client, `model/` déclare l'interface avec des types simples (par
-  exemple `City(ctx context.Context, lat, lon float64) (string, error)`) ; le client la satisfait sans
-  importer `model` (typage structurel de Go) et `app/` le branche ;
+- pour qu'un service utilise un client, le `model/` de son module déclare l'interface avec des types
+  simples (par exemple `City(ctx context.Context, lat, lon float64) (string, error)`) ; le client la
+  satisfait sans importer le module (typage structurel de Go) et `app/` le passe au module ;
 - si l'interface a besoin de types du modèle, le client garde ses propres types
-  (`weather.Forecast`) et un adaptateur dans `app/` les traduit (`model.Forecast`) ; de même, un cache
-  autour d'un repository est un décorateur placé dans `app/` (voir
+  (`weather.Forecast`) et un adaptateur à la racine du module les traduit (`model.Forecast`) ; de même,
+  un cache autour d'un repository est un décorateur placé à la racine du module (voir
   [architecture.md](../../docs/architecture.md#cache-et-services-externes)).
 
 ## Conventions

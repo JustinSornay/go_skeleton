@@ -1,4 +1,4 @@
-// Command retention deletes audit_log rows older than the retention period.
+// Command retention deletes audit.audit_log rows older than the retention period.
 // It is the template for scheduled jobs (cron, Kubernetes CronJob):
 //
 //   - thin main(), testable run();
@@ -6,7 +6,7 @@
 //   - bounded batches, so a large backlog never holds long locks;
 //   - the context carries a "cron" actor for traceability;
 //   - a global timeout so a stuck job cannot run forever;
-//   - no SQL here: the job builds the repositories it uses, like internal/app.
+//   - no SQL here: the job wires the module it uses, like internal/app.
 package main
 
 import (
@@ -23,7 +23,7 @@ import (
 
 	"github.com/JustinSornay/go_skeleton/internal/config"
 	"github.com/JustinSornay/go_skeleton/internal/infrastructure/database"
-	"github.com/JustinSornay/go_skeleton/internal/repository"
+	"github.com/JustinSornay/go_skeleton/internal/modules/audit"
 	"github.com/JustinSornay/go_skeleton/internal/utils/actor"
 	"github.com/JustinSornay/go_skeleton/internal/utils/logging"
 )
@@ -86,13 +86,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 // purgeAuditLog deletes (or counts, when dryRun) rows older than cutoff, in
 // batches of batchSize.
 func purgeAuditLog(ctx context.Context, db *database.DB, cutoff time.Time, batchSize int, dryRun bool) (int64, error) {
-	audit := repository.NewAuditRepository(db)
+	trail := audit.New(db)
 	if dryRun {
-		return audit.CountOlderThan(ctx, cutoff)
+		return trail.CountOlderThan(ctx, cutoff)
 	}
 	var total int64
 	for {
-		n, err := audit.DeleteOlderThan(ctx, cutoff, batchSize)
+		n, err := trail.DeleteOlderThan(ctx, cutoff, batchSize)
 		total += n
 		if err != nil || n < int64(batchSize) {
 			return total, err

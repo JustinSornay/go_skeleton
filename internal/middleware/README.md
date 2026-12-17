@@ -24,8 +24,9 @@ un en-tête, placer une valeur dans le contexte, rejeter tôt une requête.
 
 ## Ce qui n'y va pas
 
-- Une règle métier ou un accès à la base → [`service/`](../service/), [`repository/`](../repository/).
-- Un traitement propre à un seul endpoint → [`controller/`](../controller/).
+- Une règle métier ou un accès à la base → le `service/` ou le `repository/` d'un module
+  ([`modules/`](../modules/README.md)).
+- Un traitement propre à un seul endpoint → le `controller/` de son module.
 - L'ordre de montage → `NewRouter` dans [`app/router.go`](../app/router.go), seul endroit qui le décide
   (voir [`app/README.md`](../app/README.md)).
 
@@ -48,7 +49,7 @@ un en-tête, placer une valeur dans le contexte, rejeter tôt une requête.
 - Valeur dans le contexte : clé privée typée (`type clientIPKey struct{}`) et accesseur exporté
   (`ClientIPFromContext`).
 - Un middleware qui dépend d'un service (un compteur de quota dans Redis, par exemple) déclare ici sa
-  petite interface, côté consommateur, avec des types simples : `middleware/` n'importe ni `model/` ni
+  petite interface, côté consommateur, avec des types simples : `middleware/` n'importe ni un module ni
   `infrastructure/cache`. Le client d'`infrastructure/` la satisfait et `app/` le branche.
 - Ne jamais journaliser la query string ni un secret.
 

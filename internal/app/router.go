@@ -8,15 +8,12 @@ import (
 
 	"github.com/JustinSornay/go_skeleton/api"
 	"github.com/JustinSornay/go_skeleton/internal/config"
-	"github.com/JustinSornay/go_skeleton/internal/controller"
 	"github.com/JustinSornay/go_skeleton/internal/infrastructure/auth"
 	"github.com/JustinSornay/go_skeleton/internal/infrastructure/cache"
 	"github.com/JustinSornay/go_skeleton/internal/infrastructure/database"
 	"github.com/JustinSornay/go_skeleton/internal/infrastructure/health"
 	"github.com/JustinSornay/go_skeleton/internal/infrastructure/metrics"
 	mw "github.com/JustinSornay/go_skeleton/internal/middleware"
-	"github.com/JustinSornay/go_skeleton/internal/repository"
-	"github.com/JustinSornay/go_skeleton/internal/service"
 	"github.com/JustinSornay/go_skeleton/internal/utils/httpx"
 )
 
@@ -33,7 +30,7 @@ type Deps struct {
 	Limiter  *mw.RateLimiter // optional; nil disables rate limiting
 }
 
-// NewRouter wires every feature and returns the public HTTP handler.
+// NewRouter wires every module and returns the public HTTP handler.
 //
 // Middleware order matters (outermost first):
 //
@@ -51,6 +48,8 @@ func NewRouter(d Deps) (*chi.Mux, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	mods := newModules(d)
 
 	r := chi.NewRouter()
 	r.NotFound(httpx.NotFound)
@@ -90,16 +89,9 @@ func NewRouter(d Deps) (*chi.Mux, error) {
 		r.Route("/v1", func(r chi.Router) {
 			r.Group(func(r chi.Router) {
 				r.Use(mw.RequireAuth)
-				r.Mount("/projects", projectModule(d).Routes())
+				r.Mount("/projects", mods.project.Routes())
 			})
 		})
 	})
 	return r, nil
-}
-
-// One constructor per feature keeps NewRouter readable as features grow.
-func projectModule(d Deps) *controller.ProjectController {
-	repo := repository.NewProjectRepository(d.DB)
-	svc := service.NewProjectService(repo, d.DB, repository.NewAuditRepository(d.DB))
-	return controller.NewProjectController(svc)
 }

@@ -3,34 +3,41 @@
 Chaque décision indique le contexte, le choix et ce qu'il faudrait pour la remettre en cause.
 Ajouter une entrée quand un choix structurant change.
 
-## 1. Couches globales (controller/service/repository/model…)
+## 1. Monolithe modulaire : des modules par domaine, des couches dans chaque module
 
-- **Contexte** : l'équipe a choisi une organisation familière, avec un dossier par rôle classique,
-  où l'on sait d'emblée où ranger un contrôleur, un service ou un repository. Une première version
-  rangeait le code par fonctionnalité : un dossier par module, avec ses adaptateurs HTTP et PostgreSQL en
-  sous-paquets. Elle était plus cohésive, mais moins immédiate à parcourir.
-- **Choix** : sous `internal/`, un dossier global par couche :
-  - `model`, `service`, `repository` (+ `repositorytest`), `dto`, `controller` ;
-  - `middleware`, `infrastructure/*`, `utils/*`, `config` ;
-  - `app` (racine de composition) et `archtest`.
+- **Historique** : une première version rangeait le code par fonctionnalité (un dossier par module,
+  avec ses adaptateurs HTTP et PostgreSQL en sous-paquets). La version suivante l'a remplacée par des
+  couches globales (`internal/model`, `internal/service`, `internal/repository`…), plus familières à
+  parcourir, mais où toutes les entités partageaient les mêmes paquets : rien n'empêchait un service
+  d'appeler le repository ou de lire les tables d'une autre entité.
+- **Contexte** : le squelette doit servir de base à des applications qui grossissent sans devenir un
+  plat de spaghettis, et dont une partie pourra un jour devenir un service séparé. Il faut donc des
+  frontières entre domaines vérifiées par un outil, sans payer le coût d'un système distribué.
+- **Choix** : un **monolithe modulaire**. Sous `internal/modules/`, un dossier par domaine ; dans chaque
+  module, les couches classiques (`model`, `service`, `repository` + `repositorytest`, `dto`,
+  `controller`), un point d'entrée (`module.go`), ses migrations et, s'il en a besoin, un paquet
+  `contract`. Les dossiers partagés (`kernel`, `infrastructure`, `middleware`, `utils`, `config`)
+  n'ont pas de métier ; `app` relie les modules entre eux. Les règles, vérifiées par
+  `internal/archtest` :
+  - un module n'importe d'un autre module que son `contract` (ports de lecture, erreurs,
+    événements) ;
+  - seuls `app` et les `cmd/*` importent un module, et seulement sa racine ou son `contract` ;
+  - dans un module, les règles de la clean architecture restent celles de la version en couches :
+    `model` sans HTTP ni SQL, `service` sans transport ni stockage, `controller` sans accès aux
+    repositories, `repository` qui implémente les interfaces de `model`.
 
-  Chaque dossier a un README (rôle, ce qui y va, règles, conventions, squelette) et un exemple réel :
-  l'entité `project`, qui traverse toutes les couches. La carte est dans
-  [`internal/README.md`](../internal/README.md).
-- **Compromis** : une fonctionnalité s'étale sur plusieurs dossiers, et les paquets sont partagés par
-  toutes les entités. Deux choses compensent :
-  - **une convention de nommage** : un fichier par couche nommé d'après l'entité (`project.go`,
-    `project_repository.go`, `project_service.go`, `project_dto.go`, `project_controller.go`), et un
-    préfixe d'entité sur les identifiants (`ErrProjectNotFound`, `NewProjectService`) ;
-  - **des règles de dépendances vérifiées** par `internal/archtest` : `model` sans HTTP ni SQL,
-    `service` sans transport ni stockage, `controller` sans accès aux repositories, kits de test
-    interdits en production, dossiers inconnus refusés.
-
-  L'inversion de dépendances de la clean architecture est conservée : `repository` implémente les
-  interfaces déclarées dans `model`.
-- **À reconsidérer si** le nombre d'entités rend les dossiers difficiles à parcourir. On pourrait alors
-  découper chaque couche en sous-paquets par domaine, en adaptant `classify` et `rules` dans
-  `internal/archtest/arch_test.go`.
+  Chaque module possède un schéma PostgreSQL et ses migrations (décision 9). Les réactions entre
+  modules passent par un bus d'événements synchrone (décision 15).
+- **Compromis** :
+  - un peu de cérémonie par module : `module.go`, un paquet `migrations`, et la copie de deux aides
+    (`currentUser` et les aides de test des contrôleurs, `service.go` pour les options) ;
+  - pas de jointure ni de clé étrangère entre modules : la cohérence passe par les événements ;
+  - les paquets portent les mêmes noms d'un module à l'autre (`service`, `model`…) : `app` importe la
+    racine des modules (`project`, `audit`), et un module qui importe un contrat l'aliase
+    (`projectcontract`).
+- **À reconsidérer si** un module a besoin d'être déployé ou mis à l'échelle seul : ses ports
+  deviennent alors des appels réseau, ses événements des messages (outbox), et son dossier part avec
+  son schéma.
 
 ## 2. Les handlers retournent des erreurs ; pas de `panic`
 
@@ -61,7 +68,7 @@ et sans dépendance : en sortir plus tard reste simple.
   PostgreSQL typées, `CollectRows`/`RowToStructByName`.
 - Pas d'ORM : le SQL reste lisible et revu comme du code (choix déjà fait dans Bhumist).
 - Si le volume de requêtes grossit, [sqlc](https://sqlc.dev) peut générer le code de mapping à partir de
-  fichiers `.sql` sans changer l'architecture (il produirait le code de mapping de `internal/repository`).
+  fichiers `.sql` sans changer l'architecture (il produirait le code de mapping du `repository` des modules).
 
 ## 6. Configuration 100 % variables d'environnement
 
@@ -98,13 +105,20 @@ Les fichiers SQL sont embarqués (`embed.FS`) et appliqués par `cmd/migrate` (A
 Le binaire et son schéma voyagent ensemble ; aucun outil à installer en production. En production,
 `migrate up` s'exécute comme étape de release (job, init container), jamais au démarrage de l'API.
 
+Chaque module embarque ses migrations et possède un schéma PostgreSQL du même nom, avec sa propre
+table de versions (`<schema>.goose_db_version`) : un module versionne son schéma seul, et deux modules
+peuvent ajouter une migration en parallèle sans conflit de numéro. `app.Migrations()` fixe l'ordre
+d'application entre modules ; `migrate down` prend le module en argument. Les tests d'intégration
+d'un module ne migrent que son schéma, ce qui détecte toute lecture des tables d'un autre module.
+
 ## 10. Fakes écrits à la main + suite de contrat
 
 Pas de mocks générés (choix de Bhumist conservé). Nouveauté : la suite
 `repositorytest.ProjectRepositoryContract` est exécutée contre le fake **et** contre PostgreSQL, ce qui
 garantit que le fake reproduit fidèlement le comportement réel (filtrage par propriétaire, unicité
-insensible à la casse, ordre, pagination). Les fakes et les contrats vivent dans
-`internal/repository/repositorytest`.
+insensible à la casse, ordre, pagination). Les fakes et les contrats d'un module vivent dans son
+`repository/repositorytest` ; les doublures des ports du noyau (`Tx`, `AuditRecorder`, `Publisher`)
+dans `internal/kernel/kerneltest`.
 
 ## 11. Bases de test clonées depuis un template
 
@@ -132,3 +146,18 @@ multipliée par leur nombre. Pour une limite globale exacte ou des quotas par ut
 quotas journaliers de Bhumist), ajouter un limiteur Redis atomique (script Lua `INCR` + `PEXPIRE`).
 Le middleware, dans `internal/middleware`, dépendrait alors d'une petite interface de compteur.
 Celle-ci serait implémentée dans `internal/infrastructure` et branchée par `internal/app`.
+
+## 15. Bus d'événements synchrone et transactionnel
+
+- **Contexte** : un module doit pouvoir réagir à un autre (supprimer les factures d'un projet
+  supprimé) sans l'importer, et sans laisser de données incohérentes.
+- **Choix** : `kernel.Bus`, en mémoire et synchrone. Le service publie dans sa transaction ; les
+  gestionnaires, abonnés dans `internal/app/modules.go`, s'exécutent dans le même contexte, donc dans
+  la même transaction ; la première erreur annule tout. Les événements sont des types du `contract`
+  du module qui publie.
+- **Compromis** : un gestionnaire lent retient la transaction, et l'échec d'un module fait échouer
+  l'opération d'un autre. Rien ne survit à un crash entre le commit et un traitement asynchrone : il
+  n'y en a pas.
+- **À reconsidérer si** une réaction doit être asynchrone, lente ou appeler un système externe : ajouter
+  une table outbox par module (écrite dans la transaction, relue par un worker), sans changer les
+  événements ni les modules qui les publient.
