@@ -1,6 +1,7 @@
 // Package app is the composition root: it opens the infrastructure, wires
-// every feature with plain constructor injection (no container, no globals)
-// and runs the servers. It is the only package that knows every other one.
+// every module with plain constructor injection (no container, no globals)
+// and runs the servers. It is the only package that knows every module
+// (modules.go) and the only place where modules are connected to each other.
 package app
 
 import (
@@ -19,7 +20,6 @@ import (
 	"github.com/JustinSornay/go_skeleton/internal/infrastructure/metrics"
 	"github.com/JustinSornay/go_skeleton/internal/infrastructure/server"
 	mw "github.com/JustinSornay/go_skeleton/internal/middleware"
-	"github.com/JustinSornay/go_skeleton/migrations"
 )
 
 // App holds the running application.
@@ -153,7 +153,7 @@ func newVerifier(ctx context.Context, cfg config.Auth) (auth.Verifier, error) {
 }
 
 func migrateUp(ctx context.Context, db *database.DB, log *slog.Logger) error {
-	m, err := database.NewMigrator(db, migrations.FS)
+	m, err := database.NewMigrator(db, Migrations()...)
 	if err != nil {
 		return err
 	}

@@ -50,15 +50,16 @@ compose-app: ## Build and run migrate + API in containers
 migrate: ## Apply pending migrations
 	$(GO) run ./cmd/migrate up
 
-migrate-down: ## Roll back the latest migration
-	$(GO) run ./cmd/migrate down
+migrate-down: ## Roll back a module's latest migration: make migrate-down module=project
+	@test -n "$(module)" || (echo "usage: make migrate-down module=<module>" && exit 1)
+	$(GO) run ./cmd/migrate down $(module)
 
-migrate-status: ## Show migration status
+migrate-status: ## Show the migration status of every module
 	$(GO) run ./cmd/migrate status
 
-migration: ## Create a migration: make migration name=add_users
-	@test -n "$(name)" || (echo "usage: make migration name=<snake_case_name>" && exit 1)
-	$(GO) run ./cmd/migrate create $(name)
+migration: ## Create a migration: make migration module=project name=add_tags
+	@test -n "$(module)" -a -n "$(name)" || (echo "usage: make migration module=<module> name=<snake_case_name>" && exit 1)
+	$(GO) run ./cmd/migrate create $(module) $(name)
 
 ##@ Quality
 

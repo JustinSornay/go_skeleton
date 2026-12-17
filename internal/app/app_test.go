@@ -22,7 +22,7 @@ import (
 	"github.com/JustinSornay/go_skeleton/internal/utils/requestid"
 )
 
-func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
+func TestMain(m *testing.M) { os.Exit(dbtest.Main(m, app.Migrations()...)) }
 
 // TestEndToEnd drives the real router (every middleware, real PostgreSQL)
 // through the public HTTP interface.
@@ -86,7 +86,7 @@ func TestEndToEnd(t *testing.T) {
 
 	// The audit trail records who did what, with the request ID.
 	rows, err := db.Q(context.Background()).Query(context.Background(),
-		`SELECT actor_id || ' ' || action || ' ' || request_id FROM audit_log ORDER BY id`)
+		`SELECT actor_id || ' ' || action || ' ' || request_id FROM audit.audit_log ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}

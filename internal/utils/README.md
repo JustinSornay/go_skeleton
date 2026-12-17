@@ -19,7 +19,8 @@ par paquet, nommé d'après lui.
 
 ## Ce qui n'y va pas
 
-- Un concept métier (entité, règle, erreur métier) → [`model/`](../model/).
+- Un concept métier (entité, règle, erreur métier) → le `model/` d'un module
+  ([`modules/`](../modules/README.md)) ; un port partagé par tous les modules → [`kernel/`](../kernel/README.md).
 - Ce qui ouvre une connexion ou a un cycle de vie (pool, client, serveur) →
   [`infrastructure/`](../infrastructure/).
 - Un helper utilisé par une seule couche : il reste dans cette couche (ex. `currentUser` dans
@@ -29,9 +30,9 @@ par paquet, nommé d'après lui.
 ## Dépendances
 
 Un paquet de `utils/` n'importe que d'autres paquets de `utils/` (plus la bibliothèque standard et les
-paquets tiers). Tout le monde peut importer `utils/`, sauf `config/`, avec deux restrictions : `model/`
-n'importe que `utils/apperr`, et `service/` n'importe jamais `utils/httpx` (le métier ne connaît pas
-HTTP). Vérifié par `internal/archtest`.
+paquets tiers). Tout le monde peut importer `utils/`, sauf `config/`, avec des restrictions : `kernel/`
+et le `model/` d'un module n'importent que `utils/apperr`, et le `service/` d'un module n'importe
+jamais `utils/httpx` (le métier ne connaît pas HTTP). Vérifié par `internal/archtest`.
 
 ## Conventions
 

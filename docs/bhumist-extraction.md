@@ -9,8 +9,8 @@ côté. Les références `fichier:ligne` pointent vers le dépôt Bhumist.
 
 | Pratique Bhumist | Où dans Bhumist | Où dans le squelette |
 |---|---|---|
-| Clean architecture : domaine (entités + interfaces de repository), cas d'usage, handlers, infrastructure | `internal/domain`, `internal/usecase`, `internal/handler`, `internal/infrastructure` | Conservée en dossiers par couche : `internal/model`, `internal/service`, `internal/controller` (+ `internal/dto`), `internal/repository`, `internal/infrastructure` |
-| Erreurs de domaine sentinelles comparées avec `errors.Is` | `internal/domain/*/entity.go` | Sentinelles `apperr` avec `Kind` et `Code` (`internal/model/project.go`) |
+| Clean architecture : domaine (entités + interfaces de repository), cas d'usage, handlers, infrastructure | `internal/domain`, `internal/usecase`, `internal/handler`, `internal/infrastructure` | Conservée dans chaque module (`internal/modules/<m>/{model,service,controller,dto,repository}`), les modules formant un monolithe modulaire ; `internal/infrastructure` partagé |
+| Erreurs de domaine sentinelles comparées avec `errors.Is` | `internal/domain/*/entity.go` | Sentinelles `apperr` avec `Kind` et `Code` (`internal/modules/project/model/project.go`) |
 | Injection par constructeur, pas de conteneur ni de service locator | `internal/app/wire*.go` | `internal/app/router.go` (une fonction de construction par fonctionnalité : `projectModule`) |
 | Racine de composition séparée de `main`, partagée avec les tests | `app.BuildRouter(app.Deps{…})` | `app.NewRouter(app.Deps{…})`, `app.New` |
 | Réponses d'erreur `application/problem+json` | `internal/middleware/error_handler.go` | `internal/utils/httpx/problem.go` (RFC 9457 + `code`, `request_id`, `errors`) |
@@ -25,11 +25,11 @@ côté. Les références `fichier:ligne` pointent vers le dépôt Bhumist.
 | Garde-fous de production au chargement de la config | `config/config.go:255-273` | `config.Validate()` |
 | Secrets uniquement par variables d'environnement ; `Makefile` qui charge `.env` | `config/`, `Makefile:4-5` | `config`, `Makefile` |
 | « Qui agit » porté par le contexte (user, cron, système) | `pkg/actor` | `internal/utils/actor` |
-| Journal d'audit des actions sensibles | `internal/audit/recorder.go` | `model.AuditRecorder`, implémenté par `internal/repository/audit_repository.go` (désormais transactionnel) |
+| Journal d'audit des actions sensibles | `internal/audit/recorder.go` | `kernel.AuditRecorder`, implémenté par le module audit (`internal/modules/audit`, désormais transactionnel) |
 | Cache Redis JSON + lecture « read-through » + décorateurs ; pannes de cache non bloquantes | `pkg/cache`, `internal/infrastructure/cache` | `internal/infrastructure/cache` (`Store`, `Loader`) |
-| Migrations goose avec `Up`/`Down`, règle « ne jamais modifier une migration appliquée » | `migrations/`, `CLAUDE.md` | `migrations/` embarquées + `cmd/migrate` |
+| Migrations goose avec `Up`/`Down`, règle « ne jamais modifier une migration appliquée » | `migrations/`, `CLAUDE.md` | Migrations embarquées dans chaque module (un schéma par module) + `cmd/migrate` |
 | Binaires cron : `--dry-run`, timeout global, acteur `cron`, logique extraite de `main()` | `cmd/cron-retention` | `cmd/retention` |
-| Fakes écrits à la main plutôt que mocks générés | `test/fake` | `internal/repository/repositorytest` |
+| Fakes écrits à la main plutôt que mocks générés | `test/fake` | `repository/repositorytest` de chaque module, `internal/kernel/kerneltest` |
 | testcontainers, build tags d'intégration, `TB` utilisable dans `TestMain` | `test/shared` | `internal/infrastructure/database/dbtest` |
 | Serveur de test monté sur le vrai routeur | `test/shared/server.go` | `internal/app/app_test.go` |
 | Tests « de contrat » sur la structure du code | `test/contract/wiring_test.go`, `docs/arch-doctor-go.md` | `internal/archtest` (automatisé) |

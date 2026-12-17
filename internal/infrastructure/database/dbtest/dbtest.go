@@ -5,13 +5,15 @@
 //
 // One PostgreSQL server is used per test binary: TEST_DATABASE_URL when set
 // (CI service, local instance), otherwise a throwaway testcontainers
-// container. Migrations are applied once to a template database; every test
-// then gets its own database cloned from it (milliseconds), so tests are
-// isolated and can run in parallel.
+// container. The migration sets given to Main are applied once to a template
+// database; every test then gets its own database cloned from it
+// (milliseconds), so tests are isolated and can run in parallel.
 //
-// Usage in a package:
+// A module's tests apply only the migrations they need, usually the module's
+// own: the test then proves the module does not rely on another module's
+// tables. Usage in a package:
 //
-//	func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
+//	func TestMain(m *testing.M) { os.Exit(dbtest.Main(m, project.Migrations())) }
 //
 //	func TestSomething(t *testing.T) {
 //		db := dbtest.New(t)
@@ -35,7 +37,6 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/JustinSornay/go_skeleton/internal/infrastructure/database"
-	"github.com/JustinSornay/go_skeleton/migrations"
 )
 
 // Image is the PostgreSQL image used when TEST_DATABASE_URL is not set.
@@ -45,13 +46,16 @@ const Image = "postgres:18-alpine"
 var (
 	adminURL string // server-level connection used to create databases
 	template string
+	sets     []database.MigrationSet
 	createMu sync.Mutex // CREATE DATABASE ... TEMPLATE must not run concurrently
 )
 
-// Main prepares the server and the template database, runs the tests and
-// cleans up. Its result is the process exit code.
-func Main(m *testing.M) int {
+// Main prepares the server and the template database, migrated with
+// migrations, runs the tests and cleans up. Its result is the process exit
+// code. Without migrations, test databases are empty.
+func Main(m *testing.M, migrations ...database.MigrationSet) int {
 	ctx := context.Background()
+	sets = migrations
 	cleanup, err := setup(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dbtest:", err)
@@ -98,8 +102,8 @@ func setup(ctx context.Context) (func(), error) {
 	return func() { dropTemplate(); cleanup() }, nil
 }
 
-// New returns a connection to a fresh, fully migrated database that is
-// dropped when the test ends.
+// New returns a connection to a fresh database, migrated with the sets given
+// to Main, that is dropped when the test ends.
 func New(t testing.TB) *database.DB {
 	t.Helper()
 	ctx := context.Background()
@@ -137,7 +141,7 @@ func migrate(ctx context.Context, url string) error {
 		return err
 	}
 	defer db.Close()
-	m, err := database.NewMigrator(db, migrations.FS)
+	m, err := database.NewMigrator(db, sets...)
 	if err != nil {
 		return err
 	}

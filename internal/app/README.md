@@ -1,55 +1,54 @@
 # `app/` — racine de composition
 
-Le seul paquet qui connaît tous les autres. Il ouvre l'infrastructure, construit repositories →
-services → controllers par simple injection par constructeur (ni conteneur, ni variable globale), monte
-les middlewares et les routes, puis lance les serveurs. Carte des dossiers :
-[`internal/README.md`](../README.md).
+Le seul paquet qui connaît tous les modules, et le seul endroit où ils sont reliés entre eux. Il ouvre
+l'infrastructure, construit les modules par simple injection par constructeur (ni conteneur, ni
+variable globale), leur passe les ports des autres modules, abonne leurs gestionnaires d'événements,
+monte les middlewares et les routes, puis lance les serveurs. Carte des dossiers :
+[`internal/README.md`](../README.md) ; règles entre modules : [`modules/README.md`](../modules/README.md).
 
 ## Ce qui va ici
 
 | Fichier | Contenu |
 |---|---|
+| [`modules.go`](modules.go) | `Migrations()` (les migrations de chaque module, dans l'ordre d'application) et `newModules(Deps)` : construit chaque module dans l'ordre de ses dépendances, crée le bus d'événements (`kernel.NewBus`), passe à chaque module les ports dont il a besoin (`audit.Recorder()`, `project.API()`…) et déclare les abonnements (`kernel.Subscribe`). |
 | [`app.go`](app.go) | `New(ctx, cfg, log)` ouvre PostgreSQL, applique les migrations si `DATABASE_AUTO_MIGRATE`, choisit le cache (Redis si `REDIS_URL`, sinon mémoire), le `auth.Verifier` et le rate limiter, puis appelle `NewRouter`. `Run(ctx)` sert l'API et le port admin (`/metrics`, `/debug/pprof`) avec arrêt gracieux ; `Close()` libère tout dans l'ordre inverse. |
-| [`router.go`](router.go) | `Deps`, `NewRouter(Deps)` (ordre des middlewares, routes, politique d'accès) et une fonction de construction par fonctionnalité (`projectModule`). |
+| [`router.go`](router.go) | `Deps`, `NewRouter(Deps)` : construit les modules, puis fixe l'ordre des middlewares, monte les routes de chaque module et déclare leur politique d'accès. |
 | [`router_test.go`](router_test.go) | `TestRoutesMatchOpenAPI` : routes chi ↔ `api/openapi.yaml`. |
 | [`app_test.go`](app_test.go) | `TestEndToEnd` : routeur complet + PostgreSQL réel (tag `integration`). |
 
-Autrement dit : le câblage, l'ordre des middlewares, la politique d'accès (`RequireAuth`,
+Autrement dit : le câblage des modules entre eux, l'ordre des middlewares, la politique d'accès (`RequireAuth`,
 `RequireRole`) par groupe de routes, la traduction de `config.Config` en `Options` de l'infrastructure
 et le cycle de vie (ouverture, fermeture, drain).
 
-S'y ajoutent, au besoin, les adaptateurs entre un client d'`infrastructure/` et une interface de
-`model/` qui utilise des types du modèle (`forecast_adapter.go`, ou un décorateur de cache autour d'un
-repository) : `app/` est le seul paquet qui peut importer les deux. Un adaptateur ne fait que traduire
-des types et appeler le cache, sans règle métier (voir
-[architecture.md](../../docs/architecture.md#cache-et-services-externes)).
+Les adaptateurs entre un client d'`infrastructure/` et une interface du `model/` d'un module ne vont
+pas ici : `app/` ne voit d'un module que sa racine et son contrat. Ils vont à la racine du module
+(voir [architecture.md](../../docs/architecture.md#cache-et-services-externes)).
 
 ## Ce qui n'y va pas
 
-- Une règle métier → [`service/`](../service/), [`model/`](../model/).
-- Un handler, un DTO → [`controller/`](../controller/), [`dto/`](../dto/).
-- Du SQL → [`repository/`](../repository/).
+- Une règle métier, un handler, un DTO, du SQL → dans le module concerné
+  ([`modules/`](../modules/README.md)).
+- Le câblage interne d'un module (repository → service → controller) → son `module.go`.
 
 ## Dépendances
 
-`app/` peut importer tout `internal/`. Seuls les `cmd/*` importent `app`, et personne n'importe un
-`cmd`. Comme partout, le code non-test n'importe aucun kit de test (`dbtest`, `repositorytest`).
-Vérifié par `internal/archtest`.
+`app/` peut importer tout `internal/`, sauf l'intérieur d'un module : d'un module, il n'importe que la
+racine (`project`, `audit`) et le `contract/`. Seuls les `cmd/*` importent `app`, et personne n'importe
+un `cmd`. Comme partout, le code non-test n'importe aucun kit de test (`dbtest`, `repositorytest`,
+`kerneltest`). Vérifié par `internal/archtest`.
 
-## Brancher une nouvelle fonctionnalité
+## Brancher un nouveau module
 
-1. Suivre les étapes 1 à 6 de [`docs/adding-a-feature.md`](../../docs/adding-a-feature.md) : `model/`,
-   migration et `repository/`, fake et contrat, `service/`, `dto/`, `controller/`.
-2. Dans `router.go`, ajouter **une fonction de construction par fonctionnalité**, sur le modèle de
-   `projectModule`. `d.DB` sert à la fois de connexion pour les repositories et de `model.Transactor`
-   pour le service :
+1. Écrire le module en suivant les étapes 1 à 8 de
+   [`docs/adding-a-module.md`](../../docs/adding-a-module.md), jusqu'à son `module.go`.
+2. Dans `modules.go`, ajouter ses migrations à `Migrations()`, après celles des modules dont il
+   dépend, puis le construire dans `newModules`, après ces modules, en lui passant leurs ports, et
+   abonner ses gestionnaires d'événements :
 
    ```go
-   func invoiceModule(d Deps) *controller.InvoiceController {
-   	repo := repository.NewInvoiceRepository(d.DB)
-   	svc := service.NewInvoiceService(repo, d.DB, repository.NewAuditRepository(d.DB))
-   	return controller.NewInvoiceController(svc)
-   }
+   invoices := invoice.New(invoice.Deps{DB: d.DB, Audit: auditMod.Recorder(), Projects: projects.API()})
+   kernel.Subscribe(bus, invoices.OnProjectDeleted)
+   return modules{project: projects, invoice: invoices}
    ```
 
 3. Monter ses routes dans `NewRouter`, dans le groupe qui porte la bonne politique d'accès :
@@ -58,8 +57,8 @@ Vérifié par `internal/archtest`.
    r.Route("/v1", func(r chi.Router) {
    	r.Group(func(r chi.Router) {
    		r.Use(mw.RequireAuth)
-   		r.Mount("/projects", projectModule(d).Routes())
-   		r.Mount("/invoices", invoiceModule(d).Routes())
+   		r.Mount("/projects", mods.project.Routes())
+   		r.Mount("/invoices", mods.invoice.Routes())
    	})
    })
    ```
@@ -68,7 +67,7 @@ Vérifié par `internal/archtest`.
    `TestRoutesMatchOpenAPI` échoue tant que les deux ne correspondent pas.
 5. Nouvelle dépendance d'infrastructure (client externe…) : l'ouvrir dans `New`, enregistrer sa
    fermeture dans `a.closers` et, si elle est indispensable, sa sonde avec `a.health.Add`, puis
-   l'ajouter à `Deps`.
+   l'ajouter à `Deps` et la passer aux modules qui en ont besoin.
 
 ## Ordre des middlewares
 
@@ -91,7 +90,7 @@ RequestID → ClientIP → Logger → Metrics → Recoverer → SecurityHeaders 
 ## `Deps` dans les tests
 
 Les tests construisent le routeur sans `New`, en remplissant `Deps` directement (d'après
-`TestEndToEnd`) :
+`TestEndToEnd`, dont le `TestMain` migre tous les modules avec `dbtest.Main(m, app.Migrations()...)`) :
 
 ```go
 router, err := app.NewRouter(app.Deps{
